@@ -1,35 +1,105 @@
 ---
+# Get a paid plugin/theme's new version from the live site that holds the
+# licence, as /tmp/<item>.zip here, for update-module.yml to install.
+# - If the live site has an update, download the package its licensed updater
+#   offers (update_package).
+# - If not, the live site is already current: zip its installed copy.
+# Either way the live site's code is only read, never changed, so this works
+# whether or not that site has a separate deploy user.
 - block:
-    # Load a dict that has a mapping of which plugins can be legitimately downloaded from which sites.
-  - name: Update a paid plugin/theme
-    command: "wp {{ module_type }} update {{ item }}"
+  - name: Look up an administrator on the licensed site ({{ item }})
+    command: wp user list --role=administrator --field=ID --format=csv
     args:
       chdir: "{{ wp_paid_modules[item].module_root }}"
-    become: yes
-    become_user: "{{ wp_paid_modules[item].run_as }}"
+    register: _apm_admin
+    changed_when: false
 
-  - name: Zip it up
+  # Licensed updaters only add their package in admin context (see
+  # update-module.yml), so rebuild the update data that way, then read the URL.
+  - name: Get the update package URL ({{ item }})
+    command: >
+      wp --exec='define("WP_ADMIN", TRUE);' --user={{ _apm_admin.stdout_lines[0] }}
+      eval 'do_action("admin_init"); delete_site_transient("update_{{ module_type }}s"); wp_update_{{ module_type }}s();
+      $t = get_site_transient("update_{{ module_type }}s");
+      {% if module_type == "theme" %}
+      echo $t->response["{{ item }}"]["package"] ?? "";
+      {% else %}
+      foreach (($t->response ?? []) as $f => $r) { if (strtok($f, "/") === "{{ item }}" || $f === "{{ item }}.php") { echo $r->package ?? ""; } }
+      {% endif %}'
+    args:
+      chdir: "{{ wp_paid_modules[item].module_root }}"
+    register: _apm_package
+    changed_when: false
+    no_log: true  # the URL usually carries the licence key
+
+  - name: Make a temporary directory for the zip ({{ item }})
+    tempfile:
+      state: directory
+    register: _apm_tmp
+
+  - name: Download the update package ({{ item }})
+    get_url:
+      url: "{{ _apm_package.stdout | trim }}"
+      dest: "{{ _apm_tmp.path }}/{{ item }}.zip"
+      timeout: 120
+    register: _apm_download
+    failed_when: false
+    no_log: true  # the URL usually carries the licence key
+    when: _apm_package.stdout | trim is match('https?://')
+
+  - name: Stop if the update package couldn't be downloaded ({{ item }})
+    fail:
+      msg: >-
+        {{ wp_paid_modules[item].site }} offers an update for {{ item }}, but the
+        download failed (HTTP {{ _apm_download.status_code | default('?') }}).
+        Check the licence on that site; WordPress's own updater would fail too.
+    when: _apm_download is not skipped and (_apm_download.status_code | default(-1)) != 200
+
+  - name: Check the live copy is installed ({{ item }})
+    stat:
+      path: "{{ wp_paid_modules[item].module_root }}/{{ item }}"
+    register: _apm_installed
+    when: _apm_download is skipped
+
+  - name: Stop if the live site doesn't have {{ item }}
+    fail:
+      msg: >-
+        {{ item }} isn't installed at {{ wp_paid_modules[item].module_root }} on
+        {{ wp_paid_modules[item].site }}. Update wp_paid_modules.
+    when: _apm_download is skipped and not _apm_installed.stat.exists
+
+  - name: Zip up the live site's current copy ({{ item }})
     community.general.archive:
       path: "{{ wp_paid_modules[item].module_root }}/{{ item }}"
-      dest: "/tmp/{{ item }}.zip"
+      dest: "{{ _apm_tmp.path }}/{{ item }}.zip"
       format: zip
-    become: yes
-    become_user: "{{ wp_paid_modules[item].run_as }}"
+    when: _apm_download is skipped
+
+  # wp {{ module_type }} install takes the folder name from the zip, so it has to match.
+  - name: Check it's a zip of {{ item }}
+    command: >
+      python3 -c 'import sys, zipfile;
+      z = zipfile.ZipFile(sys.argv[1]);
+      tops = {n.split("/")[0] for n in z.namelist()};
+      sys.exit(0 if tops == {sys.argv[2]} else "zip contains %s" % sorted(tops))'
+      {{ _apm_tmp.path }}/{{ item }}.zip {{ item }}
+    changed_when: false
 
   - name: Download locally
-    ansible.builtin.fetch:
-      src: "/tmp/{{ item }}.zip"
+    fetch:
+      src: "{{ _apm_tmp.path }}/{{ item }}.zip"
       dest: "/tmp/{{ item }}.zip"
       flat: true
-    become: yes
-    become_user: "{{ wp_paid_modules[item].run_as }}"
 
-  - name: Clean up the download
-    shell: "git checkout {{ wp_paid_modules[item].module_root }} && git clean -fd {{ wp_paid_modules[item].module_root }}"
-    args:
-      chdir: "{{ wp_paid_modules[item].module_root }}"
-    become: yes
-    become_user: "{{ wp_paid_modules[item].run_as }}"
+  always:
+  - name: Remove the temporary directory ({{ item }})
+    file:
+      path: "{{ _apm_tmp.path }}"
+      state: absent
+    when: _apm_tmp.path is defined
+
+  become: yes
+  become_user: "{{ wp_paid_modules[item].run_as }}"
   delegate_to: "{{ wp_paid_modules[item].site }}"
   run_once: true
   tags: upgrade-plugins
