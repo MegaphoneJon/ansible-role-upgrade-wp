@@ -1,13 +1,4 @@
 upgrade_use_branch: false
-
-# Widely used plugins don't need thorough testing; just upgrade them.
-safe_upgrade_plugins:
-  - akismet
-  - all-in-one-seo-pack
-  - siteorigin-panels
-  - so-widgets-bundle
-  - user-role-editor-pro
-  - wp-mail-smtp
 plugin_redlist:
   - stripe-cf
   - cf-civicrm
@@ -17,6 +8,7 @@ plugin_redlist:
   - LayerSlider
   - js_composer
   - all-in-one-wp-security-and-firewall-premium
+  - final-tiles-grid-gallery-lite
 theme_redlist:
   - boss
   - Total
