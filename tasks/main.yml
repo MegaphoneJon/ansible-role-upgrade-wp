@@ -1,4 +1,12 @@
 ---
+# Files changed after this are the ones this role writes; see "Let Apache
+# read new static files" at the end.
+- name: Mark the time before upgrading
+  ansible.builtin.tempfile:
+    suffix: .upgrade-wp-marker
+  register: _up_marker
+  tags: always
+
 - name: Ensure file owner/perms are correct
   file:
     path: "{{ webroot }}"
@@ -371,3 +379,23 @@
   become: yes
   become_user: "{{ run_as_user }}"
 
+# New static files (CSS, JS, images) from the upgrade don't get Apache's read
+# ACL from their directory, so grant it here rather than rerunning all of
+# site-permissions.
+- name: Let Apache read new static files
+  ansible.builtin.include_role:
+    name: site-permissions
+    tasks_from: new-static-files.yml
+    apply:
+      tags: always
+  vars:
+    site_permissions_since: "{{ _up_marker.path }}"
+  when: _up_marker.path is defined
+  tags: always
+
+- name: Remove the time marker
+  ansible.builtin.file:
+    path: "{{ _up_marker.path }}"
+    state: absent
+  when: _up_marker.path is defined
+  tags: always
