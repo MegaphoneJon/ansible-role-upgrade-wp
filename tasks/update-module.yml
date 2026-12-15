@@ -21,7 +21,7 @@
   args:
     chdir: "{{ webroot }}"
   become: yes
-  become_user: "{{ deploy_user }}"
+  become_user: "{{ run_as_user }}"
   register: update_result
   failed_when: not(update_result.rc == 0 or update_result.stderr is search("Update package not available."))
   tags: upgrade-plugins
@@ -32,7 +32,7 @@
   args:
     chdir: "{{ webroot }}"
   become: yes
-  become_user: "{{ deploy_user }}"
+  become_user: "{{ run_as_user }}"
   tags: upgrade-plugins
   when: module_source == "zip"
 
@@ -53,7 +53,7 @@
     strip: 1
   become: yes
   when: item == "civicrm-wp-profile-sync"
-  become_user: "{{ deploy_user }}"
+  become_user: "{{ run_as_user }}"
   
 - name: git add the plugin/theme
   command: git add -v -A
@@ -61,18 +61,19 @@
     chdir: "{{ webroot }}"
   register: add_result
   become: yes
-  become_user: "{{ deploy_user }}"
+  become_user: "{{ run_as_user }}"
   changed_when: add_result.stdout != ''
   failed_when: add_result.stderr != ''
   tags: upgrade-plugins
 
 - name: git commit plugin/theme
   command: "git commit -m 'WP {{ module_type }} upgrade: {{ item }} {{ new_version_number.stdout }}'"
+  environment: "{{ upgrade_git_env }}"
   args:
     chdir: "{{ webroot }}"
   register: commit_result
   become: yes
-  become_user: "{{ deploy_user }}"
+  become_user: "{{ run_as_user }}"
   changed_when: commit_result.rc == 0
   failed_when: not(commit_result.rc == 0 or 'nothing to commit, working tree clean' in commit_result.stdout_lines)
   tags: upgrade-plugins
